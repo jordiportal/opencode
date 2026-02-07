@@ -192,6 +192,58 @@ export const html = (baseUrl) => `<!DOCTYPE html>
     opacity: .4;
     pointer-events: none;
   }
+  .ports {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 14px;
+  }
+  .port-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 11px;
+    color: var(--text-dim);
+    text-decoration: none;
+    transition: all .15s;
+  }
+  .port-tag:hover { color: var(--accent); border-color: var(--accent); }
+  .port-tag .remove {
+    cursor: pointer;
+    color: var(--red);
+    margin-left: 2px;
+    font-weight: bold;
+    opacity: .6;
+  }
+  .port-tag .remove:hover { opacity: 1; }
+  .add-port {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px;
+    background: transparent;
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+    font-size: 11px;
+    color: var(--text-dim);
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .add-port:hover { border-color: var(--accent); color: var(--accent); }
+  .port-input {
+    width: 70px;
+    padding: 3px 6px;
+    background: var(--bg);
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    color: var(--text);
+    font-size: 11px;
+    outline: none;
+  }
   .actions {
     display: flex;
     gap: 8px;
@@ -303,6 +355,53 @@ async function create() {
   refresh();
 }
 
+async function addPort(id) {
+  const input = document.getElementById("port-input-" + id);
+  if (!input) {
+    // Show input
+    const container = document.getElementById("ports-" + id);
+    const el = document.createElement("span");
+    el.innerHTML = '<input class="port-input" id="port-input-' + id + '" type="number" min="1" max="65535" placeholder="puerto">';
+    container.insertBefore(el, container.lastElementChild);
+    const inp = document.getElementById("port-input-" + id);
+    inp.focus();
+    inp.addEventListener("keydown", async (e) => {
+      if (e.key === "Enter") await submitPort(id);
+      if (e.key === "Escape") { el.remove(); }
+    });
+    inp.addEventListener("blur", () => setTimeout(() => el.remove(), 200));
+    return;
+  }
+  await submitPort(id);
+}
+
+async function submitPort(id) {
+  const input = document.getElementById("port-input-" + id);
+  const p = Number(input.value);
+  if (!p || p < 1 || p > 65535) return toast("Puerto invalido", true);
+  const ws = workspaces[id];
+  const current = ws.ports || [];
+  if (current.includes(p)) return toast("Puerto ya existe", true);
+  const ports = [...current, p];
+  toast("Publicando puerto " + p + "...");
+  await api("/workspaces/" + id + "/ports", {
+    method: "POST",
+    body: JSON.stringify({ ports }),
+  });
+  refresh();
+}
+
+async function removePort(id, p) {
+  const ws = workspaces[id];
+  const ports = (ws.ports || []).filter(x => x !== p);
+  toast("Eliminando puerto " + p + "...");
+  await api("/workspaces/" + id + "/ports", {
+    method: "POST",
+    body: JSON.stringify({ ports }),
+  });
+  refresh();
+}
+
 async function start(id) {
   toast("Iniciando...");
   await api("/workspaces/" + id + "/start", { method: "POST" });
@@ -370,6 +469,15 @@ function render() {
       '<div class="links">' +
         '<a class="link-btn' + (isRunning ? '' : ' disabled') + '" href="http://' + w.workspaceId + '.localhost:' + location.port + '/" target="_blank">OpenCode</a>' +
         '<a class="link-btn' + (isRunning ? '' : ' disabled') + '" href="http://' + w.workspaceId + '-preview.localhost:' + location.port + '/" target="_blank">Preview</a>' +
+      '</div>' +
+      '<div class="ports" id="ports-' + w.workspaceId + '">' +
+        (w.ports || []).map(function(p) {
+          return '<a class="port-tag" href="http://' + w.workspaceId + '-' + p + '.localhost:' + location.port + '/" target="_blank">' +
+            ':' + p +
+            '<span class="remove" onclick="event.preventDefault();event.stopPropagation();removePort(\\'' + w.workspaceId + '\\',' + p + ')">x</span>' +
+          '</a>';
+        }).join("") +
+        '<span class="add-port" onclick="addPort(\\'' + w.workspaceId + '\\')">+ puerto</span>' +
       '</div>' +
       '<div class="actions">' +
         (isRunning

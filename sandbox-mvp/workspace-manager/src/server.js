@@ -38,9 +38,10 @@ const readBody = (req) =>
 const safe = (id) => id.replace(/[^a-zA-Z0-9_-]/g, "-")
 
 // ─── Subdomain parsing ───
-// demo.localhost:8080         → { id: "demo", type: "opencode" }
-// demo-preview.localhost:8080 → { id: "demo", type: "preview" }
-// localhost:8080              → null (dashboard)
+// demo.localhost:8080           → { id: "demo", type: "opencode", port: 4096 }
+// demo-preview.localhost:8080   → { id: "demo", type: "preview",  port: 4200 }
+// demo-3000.localhost:8080      → { id: "demo", type: "custom",   port: 3000 }
+// localhost:8080                → null (dashboard)
 
 const parseHost = (req) => {
   const host = (req.headers.host || "").split(":")[0]
@@ -52,6 +53,13 @@ const parseHost = (req) => {
   if (parts.endsWith("-preview")) {
     return { id: parts.replace(/-preview$/, ""), type: "preview", port: 4200 }
   }
+
+  // Custom port: {id}-{port} where port is numeric
+  const custom = parts.match(/^(.+)-(\d+)$/)
+  if (custom && Number(custom[2]) > 0) {
+    return { id: custom[1], type: "custom", port: Number(custom[2]) }
+  }
+
   return { id: parts, type: "opencode", port: 4096 }
 }
 
@@ -118,6 +126,12 @@ const server = http.createServer(async (req, res) => {
 <a class="btn" href="http://localhost:${port}">Ir al Dashboard</a></div></body></html>`)
       }
 
+      // Validate custom port is in the allowed list
+      const allowed = new Set([4096, 4200, ...(ws.ports || [])])
+      if (!allowed.has(sub.port)) {
+        return json(res, 403, { error: `port ${sub.port} not published for this sandbox` })
+      }
+
       const target = `http://${ws.ip}:${sub.port}`
       return await proxy(req, res, target)
     }
@@ -140,25 +154,56 @@ const server = http.createServer(async (req, res) => {
       const body = await readBody(req)
       if (!body.userId) return json(res, 400, { error: "userId is required" })
 
+      const ports = (body.ports || []).filter((p) => Number.isInteger(p) && p > 0 && p < 65536)
+
       const workspace = await ensureWorkspace(body.userId)
       const data = await store.load()
+      const existing = data.workspaces[workspace.id]
       data.workspaces[workspace.id] = {
         workspaceId: workspace.id,
         userId: body.userId,
         containerId: workspace.name,
         ip: workspace.ip,
         status: workspace.status,
-        createdAt: data.workspaces[workspace.id]?.createdAt || Date.now(),
+        ports: ports.length ? ports : (existing?.ports || []),
+        createdAt: existing?.createdAt || Date.now(),
         lastSeen: Date.now(),
       }
       await store.save(data)
+
+      const extra = (data.workspaces[workspace.id].ports || []).map((p) => ({
+        port: p,
+        url: `http://${workspace.id}-${p}.localhost:${port}`,
+      }))
 
       return json(res, 200, {
         workspaceId: workspace.id,
         status: "running",
         opencodeUrl: `http://${workspace.id}.localhost:${port}`,
         previewUrl: `http://${workspace.id}-preview.localhost:${port}`,
+        extraPorts: extra,
       })
+    }
+
+    // Update ports for an existing workspace
+    if (req.method === "POST" && req.url?.match(/^\/api\/workspaces\/[^/]+\/ports$/)) {
+      const id = req.url.split("/")[3]
+      const body = await readBody(req)
+      const data = await store.load()
+      const ws = data.workspaces[id]
+      if (!ws) return json(res, 404, { error: "not found" })
+
+      const ports = (body.ports || []).filter((p) => Number.isInteger(p) && p > 0 && p < 65536)
+      ws.ports = ports
+      ws.lastSeen = Date.now()
+      await store.save(data)
+
+      const extra = ports.map((p) => ({
+        port: p,
+        url: `http://${id}-${p}.localhost:${port}`,
+      }))
+
+      return json(res, 200, { ...ws, extraPorts: extra })
     }
 
     if (req.method === "GET" && req.url?.match(/^\/api\/workspaces\/[^/]+$/)) {
