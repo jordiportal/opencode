@@ -1,0 +1,64 @@
+version: "3.8"
+
+# OpenCode Web para Portainer
+# Documentación: https://opencode.ai
+#
+# IMPORTANTE: La imagen oficial (ghcr.io/anomalyco/opencode) está optimizada
+# para terminal interactivo. Para modo web, el terminal (PTY) puede no funcionar
+# correctamente debido a limitaciones de Alpine/musl.
+#
+# Opciones:
+# 1. Imagen oficial (limitada): ghcr.io/anomalyco/opencode:latest
+# 2. Imagen sandbox (completa): tu-registro/opencode-sandbox:latest
+
+services:
+  opencode:
+    # Opción 1: Imagen oficial (PTY limitado en Alpine)
+    image: ghcr.io/anomalyco/opencode:latest
+    
+    # Opción 2: Imagen sandbox personalizada (recomendada para web)
+    # image: tu-registro/opencode-sandbox:latest
+    
+    container_name: opencode
+    restart: unless-stopped
+    
+    # Comando para modo web
+    command: ["web", "--hostname", "0.0.0.0", "--port", "4096"]
+    
+    ports:
+      - "4096:4096"   # OpenCode Web UI
+    
+    environment:
+      # Proteger con contraseña (recomendado en producción)
+      - OPENCODE_SERVER_PASSWORD=${OPENCODE_PASSWORD:-}
+      
+      # Proveedor de IA (al menos uno requerido)
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      # - GOOGLE_API_KEY=${GOOGLE_API_KEY:-}
+      # - GROQ_API_KEY=${GROQ_API_KEY:-}
+    
+    volumes:
+      # Workspace persistente
+      - opencode_workspace:/workspace
+      # Configuración y sesiones
+      - opencode_data:/root/.opencode
+    
+    working_dir: /workspace
+    
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "1"
+    
+    # Nota: healthcheck comentado porque la imagen Alpine no tiene curl
+    # healthcheck:
+    #   test: ["CMD", "wget", "-q", "--spider", "http://localhost:4096"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 3
+
+volumes:
+  opencode_workspace:
+  opencode_data:

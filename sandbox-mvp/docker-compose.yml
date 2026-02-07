@@ -1,0 +1,32 @@
+services:
+  workspace-manager:
+    build:
+      context: ./workspace-manager
+    ports:
+      - "8080:8080"
+    environment:
+      PORT: "8080"
+      STORE_PATH: "/data/store.json"
+      SANDBOX_IMAGE: "sandbox-opencode:local"
+      SANDBOX_DATA_DIR: "/data/sandboxes"
+      SANDBOX_HOST_DATA_DIR: "/Users/jordip/cursor/opencode/sandbox-mvp/data"
+      SANDBOX_MEMORY: "4g"
+      SANDBOX_CPUS: "2"
+    volumes:
+      - ./data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - sandbox-net
+    restart: unless-stopped
+
+  sandbox-opencode:
+    build:
+      context: ..
+      dockerfile: sandbox-mvp/sandbox-opencode/Dockerfile
+    image: sandbox-opencode:local
+    profiles: ["build"]
+
+networks:
+  sandbox-net:
+    name: sandbox-net
+    driver: bridge

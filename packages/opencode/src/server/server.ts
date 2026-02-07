@@ -227,6 +227,18 @@ export namespace Server {
         .route("/", FileRoutes())
         .route("/mcp", McpRoutes())
         .route("/tui", TuiRoutes())
+        .get("/opencode-shim.js", (c) => {
+          const shim = [
+            "(function(){",
+            "  const original = window.getComputedStyle;",
+            "  window.getComputedStyle = function(elt, pseudoElt){",
+            "    if (!(elt instanceof Element)) return original(document.documentElement);",
+            "    return original(elt, pseudoElt);",
+            "  };",
+            "})();",
+          ].join("\n")
+          return c.text(shim, 200, { "Content-Type": "application/javascript" })
+        })
         .post(
           "/instance/dispose",
           describeRoute({
@@ -544,7 +556,17 @@ export namespace Server {
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; media-src 'self' data:; connect-src 'self' data:",
           )
-          return response
+          const shimEnabled = process.env.OPENCODE_WEB_SHIM === "1" || process.env.OPENCODE_WEB_SHIM === "true"
+          if (!shimEnabled) return response
+          const contentType = response.headers.get("content-type") ?? ""
+          if (!contentType.includes("text/html")) return response
+          const html = await response.text()
+          const injected = html.includes("</head>")
+            ? html.replace("</head>", '  <script src="/opencode-shim.js"></script></head>')
+            : html
+          const headers = new Headers(response.headers)
+          headers.delete("content-length")
+          return new Response(injected, { status: response.status, headers })
         }) as unknown as Hono,
   )
 
