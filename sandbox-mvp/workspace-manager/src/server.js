@@ -11,6 +11,8 @@ const dataDir = process.env.SANDBOX_DATA_DIR || "/data/sandboxes"
 const hostDataDir = process.env.SANDBOX_HOST_DATA_DIR || dataDir
 const memory = process.env.SANDBOX_MEMORY || "4g"
 const cpus = process.env.SANDBOX_CPUS || "2"
+const domain = process.env.SANDBOX_DOMAIN || ""
+const protocol = process.env.SANDBOX_PROTOCOL || (domain ? "https" : "http")
 
 const json = (res, status, data) => {
   res.writeHead(status, {
@@ -37,30 +39,56 @@ const readBody = (req) =>
 
 const safe = (id) => id.replace(/[^a-zA-Z0-9_-]/g, "-")
 
+// ─── URL builders ───
+
+const sandboxUrl = (id, suffix) => {
+  const sub = suffix ? `${id}-${suffix}` : id
+  if (domain) return `${protocol}://${sub}.${domain}`
+  return `http://${sub}.localhost:${port}`
+}
+
+const dashboardUrl = () => {
+  if (domain) return `${protocol}://admin.${domain}`
+  return `http://localhost:${port}`
+}
+
 // ─── Subdomain parsing ───
-// demo.localhost:8080           → { id: "demo", type: "opencode", port: 4096 }
-// demo-preview.localhost:8080   → { id: "demo", type: "preview",  port: 4200 }
-// demo-3000.localhost:8080      → { id: "demo", type: "custom",   port: 3000 }
-// localhost:8080                → null (dashboard)
+// Supports both *.localhost (dev) and *.sandbox.domain.com (prod)
+//
+// demo.localhost           → { id: "demo", type: "opencode", port: 4096 }
+// demo.sandbox.domain.com  → { id: "demo", type: "opencode", port: 4096 }
+// demo-preview.*           → { id: "demo", type: "preview",  port: 4200 }
+// demo-3000.*              → { id: "demo", type: "custom",   port: 3000 }
+// admin.*                  → null (dashboard)
+// localhost / domain       → null (dashboard)
 
 const parseHost = (req) => {
   const host = (req.headers.host || "").split(":")[0]
-  if (host === "localhost" || host === "127.0.0.1") return null
 
-  const parts = host.replace(/\.localhost$/, "")
-  if (!parts || parts === host) return null
+  let sub = null
 
-  if (parts.endsWith("-preview")) {
-    return { id: parts.replace(/-preview$/, ""), type: "preview", port: 4200 }
+  // Production: *.domain.com
+  if (domain && host.endsWith(`.${domain}`)) {
+    sub = host.slice(0, -(domain.length + 1))
+  }
+  // Development: *.localhost
+  else if (host.endsWith(".localhost")) {
+    sub = host.replace(/\.localhost$/, "")
   }
 
-  // Custom port: {id}-{port} where port is numeric
-  const custom = parts.match(/^(.+)-(\d+)$/)
+  if (!sub) return null
+  if (sub === "admin") return null
+
+  if (sub.endsWith("-preview")) {
+    return { id: sub.replace(/-preview$/, ""), type: "preview", port: 4200 }
+  }
+
+  const custom = sub.match(/^(.+)-(\d+)$/)
   if (custom && Number(custom[2]) > 0) {
     return { id: custom[1], type: "custom", port: Number(custom[2]) }
   }
 
-  return { id: parts, type: "opencode", port: 4096 }
+  return { id: sub, type: "opencode", port: 4096 }
 }
 
 // ─── Sandbox lifecycle ───
@@ -123,10 +151,9 @@ const server = http.createServer(async (req, res) => {
 .box{text-align:center;padding:40px}.btn{display:inline-block;margin-top:16px;padding:10px 20px;background:#6c7ee1;color:#fff;border-radius:8px;text-decoration:none;font-size:14px}</style>
 </head><body><div class="box"><h2>Sandbox "${sub.id}" no disponible</h2>
 <p>El sandbox no existe o no esta ejecutandose.</p>
-<a class="btn" href="http://localhost:${port}">Ir al Dashboard</a></div></body></html>`)
+<a class="btn" href="${dashboardUrl()}">Ir al Dashboard</a></div></body></html>`)
       }
 
-      // Validate custom port is in the allowed list
       const allowed = new Set([4096, 4200, ...(ws.ports || [])])
       if (!allowed.has(sub.port)) {
         return json(res, 403, { error: `port ${sub.port} not published for this sandbox` })
@@ -139,12 +166,53 @@ const server = http.createServer(async (req, res) => {
     // ── Dashboard (main domain) ──
     if (req.url === "/" || req.url === "/index.html") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" })
-      return res.end(dashboard(`http://localhost:${port}`))
+      return res.end(dashboard(dashboardUrl()))
     }
 
     // ── API routes ──
     if (req.url === "/api/health") return json(res, 200, { ok: true })
 
+    // Settings
+    if (req.method === "GET" && req.url === "/api/settings") {
+      const data = await store.load()
+      const settings = data.settings || {}
+      // Never expose the API key fully
+      if (settings.portainerApiKey) {
+        settings.portainerApiKey = settings.portainerApiKey.slice(0, 8) + "..."
+      }
+      return json(res, 200, {
+        driver: process.env.DOCKER_DRIVER || "local",
+        domain: domain || null,
+        protocol,
+        image,
+        memory,
+        cpus,
+        ...settings,
+      })
+    }
+
+    if (req.method === "POST" && req.url === "/api/settings") {
+      const body = await readBody(req)
+      const data = await store.load()
+      data.settings = { ...(data.settings || {}), ...body }
+      await store.save(data)
+      return json(res, 200, { ok: true })
+    }
+
+    if (req.method === "POST" && req.url === "/api/settings/test") {
+      if (Docker.test) {
+        const info = await Docker.test()
+        return json(res, 200, {
+          ok: true,
+          server: info.Name,
+          containers: info.Containers,
+          images: info.Images,
+        })
+      }
+      return json(res, 200, { ok: true, driver: "local" })
+    }
+
+    // Workspaces
     if (req.method === "GET" && req.url === "/api/workspaces") {
       const data = await store.load()
       return json(res, 200, data)
@@ -173,19 +241,18 @@ const server = http.createServer(async (req, res) => {
 
       const extra = (data.workspaces[workspace.id].ports || []).map((p) => ({
         port: p,
-        url: `http://${workspace.id}-${p}.localhost:${port}`,
+        url: sandboxUrl(workspace.id, p),
       }))
 
       return json(res, 200, {
         workspaceId: workspace.id,
         status: "running",
-        opencodeUrl: `http://${workspace.id}.localhost:${port}`,
-        previewUrl: `http://${workspace.id}-preview.localhost:${port}`,
+        opencodeUrl: sandboxUrl(workspace.id),
+        previewUrl: sandboxUrl(workspace.id, "preview"),
         extraPorts: extra,
       })
     }
 
-    // Update ports for an existing workspace
     if (req.method === "POST" && req.url?.match(/^\/api\/workspaces\/[^/]+\/ports$/)) {
       const id = req.url.split("/")[3]
       const body = await readBody(req)
@@ -198,11 +265,7 @@ const server = http.createServer(async (req, res) => {
       ws.lastSeen = Date.now()
       await store.save(data)
 
-      const extra = ports.map((p) => ({
-        port: p,
-        url: `http://${id}-${p}.localhost:${port}`,
-      }))
-
+      const extra = ports.map((p) => ({ port: p, url: sandboxUrl(id, p) }))
       return json(res, 200, { ...ws, extraPorts: extra })
     }
 
@@ -277,7 +340,13 @@ server.on("upgrade", async (req, socket, head) => {
 
 await Docker.ensureNetwork()
 console.log(`Sandbox Manager listening on :${port}`)
-console.log(`Dashboard:  http://localhost:${port}`)
-console.log(`Sandboxes:  http://{id}.localhost:${port}`)
-console.log(`Previews:   http://{id}-preview.localhost:${port}`)
+if (domain) {
+  console.log(`Dashboard:  ${protocol}://admin.${domain}`)
+  console.log(`Sandboxes:  ${protocol}://{id}.${domain}`)
+  console.log(`Previews:   ${protocol}://{id}-preview.${domain}`)
+} else {
+  console.log(`Dashboard:  http://localhost:${port}`)
+  console.log(`Sandboxes:  http://{id}.localhost:${port}`)
+  console.log(`Previews:   http://{id}-preview.localhost:${port}`)
+}
 server.listen(port)

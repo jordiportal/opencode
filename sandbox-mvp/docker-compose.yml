@@ -1,3 +1,4 @@
+# Desarrollo local: sin Traefik, sin HTTPS, driver local (socket)
 services:
   workspace-manager:
     build:
@@ -7,7 +8,9 @@ services:
     environment:
       PORT: "8080"
       STORE_PATH: "/data/store.json"
+      DOCKER_DRIVER: "local"
       SANDBOX_IMAGE: "sandbox-opencode:local"
+      SANDBOX_NETWORK: "sandbox-net"
       SANDBOX_DATA_DIR: "/data/sandboxes"
       SANDBOX_HOST_DATA_DIR: "/Users/jordip/cursor/opencode/sandbox-mvp/data"
       SANDBOX_MEMORY: "4g"
