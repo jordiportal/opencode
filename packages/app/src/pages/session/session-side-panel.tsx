@@ -1,4 +1,4 @@
-import { For, Match, Show, Switch, createEffect, createMemo, onCleanup, type JSX } from "solid-js"
+import { For, Match, Show, Switch, createEffect, createMemo, createResource, onCleanup, type JSX } from "solid-js"
 import { createStore } from "solid-js/store"
 import { createMediaQuery } from "@solid-primitives/media"
 import { useParams } from "@solidjs/router"
@@ -21,6 +21,7 @@ import { useFile, type SelectedLineRange } from "@/context/file"
 import { useLanguage } from "@/context/language"
 import { useLayout } from "@/context/layout"
 import { useSync } from "@/context/sync"
+import { VncPreviewTab } from "@/pages/session/vnc-preview-tab"
 import { createFileTabListSync } from "@/pages/session/file-tab-scroll"
 import { FileTabContent } from "@/pages/session/file-tabs"
 import { createOpenSessionFileTab, getTabReorderIndex } from "@/pages/session/helpers"
@@ -105,15 +106,30 @@ export function SessionSidePanel(props: {
     setActive: tabs().setActive,
   })
 
+  const blenderConnected = createMemo(() => sync.data.mcp?.["blender"]?.status === "connected")
+  const [vncConfig] = createResource(async () => {
+    try {
+      const res = await fetch("/vnc-config")
+      if (!res.ok) return null
+      const data = await res.json()
+      return data.wsUrl ?? null
+    } catch {
+      return null
+    }
+  })
+  const hasVnc = createMemo(() => !!vncConfig())
+  const vncLabel = createMemo(() => (blenderConnected() ? "Blender" : "Preview"))
+
   const contextOpen = createMemo(() => tabs().active() === "context" || tabs().all().includes("context"))
   const openedTabs = createMemo(() =>
     tabs()
       .all()
-      .filter((tab) => tab !== "context" && tab !== "review"),
+      .filter((tab) => tab !== "context" && tab !== "review" && tab !== "preview"),
   )
 
   const activeTab = createMemo(() => {
     const active = tabs().active()
+    if (active === "preview" && hasVnc()) return "preview"
     if (active === "context") return "context"
     if (active === "review" && reviewTab()) return "review"
     if (active && file.pathFromTab(active)) return normalizeTab(active)
@@ -242,6 +258,17 @@ export function SessionSidePanel(props: {
                         </div>
                       </Tabs.Trigger>
                     </Show>
+                    <Show when={hasVnc()}>
+                      <Tabs.Trigger value="preview">
+                        <div class="flex items-center gap-1.5">
+                          <div>{vncLabel()}</div>
+                          <div
+                            class="w-1.5 h-1.5 rounded-full bg-green-500"
+                            title="Connected"
+                          />
+                        </div>
+                      </Tabs.Trigger>
+                    </Show>
                     <Show when={contextOpen()}>
                       <Tabs.Trigger
                         value="context"
@@ -295,6 +322,14 @@ export function SessionSidePanel(props: {
                 <Show when={reviewTab()}>
                   <Tabs.Content value="review" class="flex flex-col h-full overflow-hidden contain-strict">
                     <Show when={activeTab() === "review"}>{props.reviewPanel()}</Show>
+                  </Tabs.Content>
+                </Show>
+
+                <Show when={hasVnc()}>
+                  <Tabs.Content value="preview" class="flex flex-col h-full overflow-hidden contain-strict">
+                    <Show when={activeTab() === "preview"}>
+                      <VncPreviewTab label={vncLabel()} />
+                    </Show>
                   </Tabs.Content>
                 </Show>
 

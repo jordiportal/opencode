@@ -570,8 +570,35 @@ export namespace Server {
             })
           },
         )
+        .get("/vnc-config", (c) => {
+          const wsUrl = process.env.VNC_WS_URL || null
+          return c.json({ wsUrl })
+        })
         .all("/*", async (c) => {
           const path = c.req.path
+          const localDistDir = process.env.OPENCODE_APP_DIST
+          if (localDistDir) {
+            const fs = await import("node:fs")
+            const nodePath = await import("node:path")
+            const filePath = nodePath.join(localDistDir, path === "/" ? "index.html" : path)
+            if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+              const file = Bun.file(filePath)
+              const csp =
+                "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: ws: wss:; frame-src *"
+              return new Response(file, {
+                headers: { "Content-Type": file.type, "Content-Security-Policy": csp },
+              })
+            }
+            const indexPath = nodePath.join(localDistDir, "index.html")
+            if (fs.existsSync(indexPath)) {
+              const file = Bun.file(indexPath)
+              const csp =
+                "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self' data: ws: wss:; frame-src *"
+              return new Response(file, {
+                headers: { "Content-Type": "text/html", "Content-Security-Policy": csp },
+              })
+            }
+          }
 
           const response = await proxy(`https://app.opencode.ai${path}`, {
             ...c.req,
@@ -582,7 +609,7 @@ export namespace Server {
           })
           response.headers.set(
             "Content-Security-Policy",
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; media-src 'self' data:; connect-src 'self' data:",
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; media-src 'self' data:; connect-src 'self' data:; frame-src *",
           )
           const shimEnabled = process.env.OPENCODE_WEB_SHIM === "1" || process.env.OPENCODE_WEB_SHIM === "true"
           if (!shimEnabled) return response
